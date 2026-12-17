@@ -7,6 +7,9 @@ put() { printf "$2" | dd of="$1" bs=1 seek="$3" conv=notrunc 2>/dev/null; }
 dd if=/dev/zero of="$T/blank" bs=1024 count=40 2>/dev/null
 cp "$T/blank" "$T/disk"; put "$T/disk" '\125\252' 510
 cp "$T/blank" "$T/iso"; put "$T/iso" 'CD001' 32769
+cp "$T/blank" "$T/udf"; put "$T/udf" 'BEA01' 32769
+[ "$(sh "$S" kind "$T/udf")" = iso ] || exit 1
+[ "$(sh "$S" kind "$T/missing")" = other ] || exit 1
 cp "$T/iso" "$T/hybrid"; put "$T/hybrid" '\125\252' 510
 cp "$T/blank" "$T/other"; put "$T/other" 'ANDROID!' 0
 for k in blank disk iso hybrid other; do

@@ -40,17 +40,19 @@ object Catalog {
 
     fun init(ctx: Context) {
         if (distros.isNotEmpty()) return
-        val cache = File(ctx.filesDir, "catalog.json")
-        val bundled = parseCatalog(ctx.assets.open("catalog.json").reader().readText())
-        var best = runCatching { parseCatalog(cache.readText()) }.getOrNull()?.takeIf { it.first > bundled.first } ?: bundled
+        val cache = File(ctx.filesDir, "catalog-utf8.json")
+        val bundled = parseCatalog(ctx.assets.open("catalog.json").bufferedReader().use { it.readText() })
+        val best = runCatching { parseCatalog(cache.readText()) }.getOrNull()?.takeIf { it.first > bundled.first } ?: bundled
         distros = best.second
         // Checked at most daily. A missing or broken copy (or no internet) just keeps the list we have.
         if (System.currentTimeMillis() - cache.lastModified() > 86_400_000L) thread(isDaemon = true) {
             runCatching {
                 val text = get(REMOTE)
                 val remote = parseCatalog(text)
-                cache.writeText(text)
-                if (remote.first > best.first) { best = remote; distros = remote.second }
+                if (remote.first >= best.first) {
+                    cache.writeText(text)
+                    if (remote.first > best.first) distros = remote.second
+                }
             }
         }
     }
@@ -111,6 +113,13 @@ fun resolve(d: Distro): Resolved {
     return Resolved(url, url.substringAfterLast('/'), base)
 }
 
+/** Match a complete filename in GNU, BSD or API records. Ambiguous records are skipped. */
+fun namedChecksum(text: String, file: String): String? {
+    val named = Regex("""(?:^|[\s"'/(*=])${Regex.escape(file)}(?=$|[\s"')])""")
+    return text.lineSequence().filter { named.containsMatchIn(it) }
+        .mapNotNull { hashesIn(it).distinct().singleOrNull() }.maxByOrNull { it.length }
+}
+
 private val QUOTED = Regex("""["']([^"'<>\s]+)["']""")
 private val SUMS_NAME = Regex("(?i)(sha\\d*sums?|\\.sha\\d+|md5|checksum|hashes)")
 
@@ -120,8 +129,7 @@ private val SUMS_NAME = Regex("(?i)(sha\\d*sums?|\\.sha\\d+|md5|checksum|hashes)
  * carrying it (Pop!_OS). The strongest one wins where several are published.
  */
 fun publishedChecksum(link: String, file: String, page: String?): String? {
-    val named = Regex(Regex.escape(file) + "(?![\\w.-])")
-    fun strongest(text: String) = text.lineSequence().filter { named.containsMatchIn(it) }.flatMap { hashesIn(it) }.maxByOrNull { it.length }
+    fun strongest(text: String) = namedChecksum(text, file)
     val pages = listOfNotNull(page, link.substringBeforeLast('/') + "/").distinct()
         .mapNotNull { u -> runCatching { u to get(u) }.getOrNull() }
     pages.firstNotNullOfOrNull { (_, text) -> if (text.contains("<html", true)) null else strongest(text) }?.let { return it }
@@ -147,7 +155,7 @@ fun publishedChecksum(link: String, file: String, page: String?): String? {
         val text = runCatching { get(u, 1 shl 20) }.getOrNull() ?: continue
         strongest(text)?.let { return it }
         // "<file>.sha256" files sometimes hold just the hash, or name the file differently.
-        if (u.substringAfterLast('/').startsWith(file)) hashesIn(text).distinct().singleOrNull()?.let { return it }
+        if (u in guesses) hashesIn(text.trim()).singleOrNull()?.takeIf { it.equals(text.trim(), true) }?.let { return it }
     }
     return null
 }
@@ -169,7 +177,7 @@ fun get(u: String, max: Int = 4 shl 20): String {
                 out.write(buf, 0, n)
             }
         }
-        return out.toString("ISO-8859-1")
+        return out.toString("UTF-8")
     } finally {
         c.disconnect()
     }

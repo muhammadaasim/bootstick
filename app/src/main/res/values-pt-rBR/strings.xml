@@ -152,12 +152,12 @@
     <string name="shortcut_eject_long">Ejetar as imagens montadas</string>
 
     <string name="your_downloads">Seus downloads</string>
-    <string name="your_downloads_hint">Pause quando quiser. Os downloads continuam de onde pararam, mesmo depois de fechar o app.</string>
+    <string name="your_downloads_hint">Alguns servidores reiniciam os downloads pausados do início.</string>
     <string name="catalog_title">Sistemas de código aberto</string>
     <string name="catalog_hint">%1$d imagens gratuitas, sempre a versão mais recente. Salvas em Download/BootStick. Sem root.</string>
     <string name="catalog_hint_sd">%1$d imagens gratuitas, sempre a versão mais recente. Salvas no cartão SD. Sem root.</string>
     <string name="search_hint">Pesquise, por exemplo Mint, servidor ou resgate</string>
-    <string name="nothing_matches">Nenhum resultado. Tente outra palavra ou cole um link abaixo.</string>
+    <string name="no_match">Nenhuma imagem encontrada</string>
     <string name="from_link">Baixar de um link</string>
     <string name="must_be_https">Precisa começar com https://</string>
     <string name="download">Baixar</string>
@@ -341,4 +341,5 @@
         <item quantity="many">Baixando %1$d arquivos</item>
         <item quantity="other">Baixando %1$d arquivos</item>
     </plurals>
+    <string name="search_images">Buscar por nome ou pasta</string>
 </resources>

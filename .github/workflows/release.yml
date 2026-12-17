@@ -29,7 +29,7 @@ jobs:
           [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME doesn't match versionName $version"; exit 1; }
 
       - name: Test
-        run: sh test-kind.sh && ./gradlew testDebugUnitTest
+        run: sh test-kind.sh && sh test-engine.sh && ./gradlew testDebugUnitTest
 
       - name: Build signed APK
         env:
@@ -51,5 +51,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          args=(--generate-notes)
+          if [ -f "$notes" ]; then
+            # GitHub release descriptions have no repository-relative base for screenshots.
+            sed "s|src=\"../screenshots/|src=\"https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/screenshots/|g" \
+              "$notes" > "$RUNNER_TEMP/release.md"
+            args=(--notes-file "$RUNNER_TEMP/release.md")
+          fi
           gh release create "$GITHUB_REF_NAME" BootStick-*.apk BootStick-*.apk.sha256 \
-            --title "BootStick $GITHUB_REF_NAME" --generate-notes
+            --title "BootStick $GITHUB_REF_NAME" "${args[@]}"

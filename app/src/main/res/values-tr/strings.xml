@@ -152,12 +152,12 @@
     <string name="shortcut_eject_long">Bağlı imajları çıkar</string>
 
     <string name="your_downloads">İndirmeleriniz</string>
-    <string name="your_downloads_hint">İstediğiniz zaman duraklatın. İndirmeler, uygulama kapatılsa bile kaldıkları yerden devam eder.</string>
+    <string name="your_downloads_hint">Bazı sunucular duraklatılan indirmeleri baştan başlatır.</string>
     <string name="catalog_title">Açık kaynak sistemler</string>
     <string name="catalog_hint">%1$d ücretsiz imaj, her zaman en yeni sürüm. Download/BootStick\'a kaydedilir. Root gerekmez.</string>
     <string name="catalog_hint_sd">%1$d ücretsiz imaj, her zaman en yeni sürüm. SD karta kaydedilir. Root gerekmez.</string>
     <string name="search_hint">Arayın, örneğin Mint, sunucu ya da kurtarma</string>
-    <string name="nothing_matches">Eşleşen yok. Başka bir kelime deneyin ya da aşağıya bir bağlantı yapıştırın.</string>
+    <string name="no_match">Eşleşen imaj yok</string>
     <string name="from_link">Bağlantıdan indir</string>
     <string name="must_be_https">https:// ile başlamalı</string>
     <string name="download">İndir</string>
@@ -338,4 +338,5 @@
         <item quantity="one">%1$d dosya indiriliyor</item>
         <item quantity="other">%1$d dosya indiriliyor</item>
     </plurals>
+    <string name="search_images">Ada veya klasöre göre ara</string>
 </resources>

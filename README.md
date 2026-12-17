@@ -64,10 +64,10 @@ The app has three tabs: **Drive** (what's mounted, and your images), **Get ISOs*
 
 - **Three ways to show an image, with the right one suggested:**
   - **Read-only USB disk** for hybrid ISOs, which is most Linux ISOs. They boot, and the file stays untouched.
-  - **CD-ROM** for plain ISO 9660 images such as Windows installers, which only boot from a CD drive.
+  - **CD-ROM** for plain ISO 9660 and UDF images such as Windows installers, when the kernel supports optical drives.
   - **Writable USB disk** for `.img` files: blank images, save disks, scratch drives. ISOs are never mounted writable, so a computer offering to "format" the drive can't destroy them.
 - **Several drives at once.** Mount an ISO, then add a save disk next to it (handy for Tiny Core). Each one shows up as its own drive and can be removed on its own.
-- **Finds your images.** It scans internal storage and SD cards for `.iso`, `.img`, `.bin`, `.raw`, `.ima`, `.dsk` and `.vhd` files, including packed ones. Phone firmware files like `boot.img` start hidden. **Mount a file** picks anything else.
+- **Finds your images.** It scans internal storage and SD cards for `.iso`, `.img`, `.bin`, `.raw`, `.ima`, `.dsk` and `.vhd` files, including packed ones. Search by file or folder name in larger libraries. Phone firmware files like `boot.img` start hidden. **Mount a file** picks anything else.
 - **Manages them.** Check, unpack, rename or delete any image from its menu.
 - **Your image's name in the boot menu**, for example `BootStik CorePlus-current`, both in BIOS boot menus and in macOS Disk Utility.
 - **Stays mounted:**
@@ -75,7 +75,7 @@ The app has three tabs: **Drive** (what's mounted, and your images), **Get ISOs*
   - switching the USB mode (say, to File transfer) keeps the drive attached;
   - eject it on your Mac, plug into a PC, and the image goes back in by itself;
   - optionally, mount it again after the phone restarts.
-- **Quick Settings tile and launcher shortcuts** to mount the last image or eject without opening the app. The tile asks you to unlock first, so nobody can mount your images from the lock screen.
+- **Quick Settings tile and launcher shortcuts** to mount the last image or eject. The tile asks you to unlock first. Launcher shortcuts open a confirmation dialog.
 - **ADB keeps working** while an image is mounted.
 - **Remembers** the mode you last used for each image.
 
@@ -92,10 +92,10 @@ The app has three tabs: **Drive** (what's mounted, and your images), **Get ISOs*
   You can also paste any `https://` link, or share one to BootStick from your browser.
 - **Downloads that don't waste your time:**
   - up to 4 parallel connections per file;
-  - pause and resume any time, even after closing the app or restarting the phone;
-  - dropped connections are retried, and **Retry** picks up where it stopped;
+  - pause and resume across restarts when the server supports ranges and provides a strong ETag. Other servers restart transfers from the beginning;
+  - dropped connections are retried automatically;
   - space is reserved up front, so a full phone fails at the start, not at 90%;
-  - a half-finished file is kept as `.part`, so it never shows up as mountable;
+  - each transfer has a separate `.part` file. Images stay out of the library during verification. A checksum mismatch discards the download and offers a retry;
   - **verified automatically:** when a download finishes, BootStick finds the checksum the project publishes (`SHA256SUMS`, `CHECKSUM`, `x.iso.sha256` and so on) and compares it. 25 of the 31 catalog entries publish one;
   - **unpacked automatically** when an image ships as `.img.xz`, `.iso.gz` or `.iso.zip`;
   - Wi-Fi only, if you like, and optionally saved to the SD card.
@@ -164,7 +164,7 @@ Intel Macs, yes (hold Option at startup). Apple silicon Macs (M1 and later) can'
 
 ### Can I save files to the drive?
 
-On a blank `.img` mounted as a *writable USB disk*, yes: it's a real disk the computer can format and fill. An ISO can't be written to, even in writable mode, because its file system is read-only by design.
+On a blank `.img` mounted as a *writable USB disk*, yes: it's a real disk the computer can format and fill. BootStick blocks writable mode for `.iso` files to protect the underlying image.
 
 ### Is this a Ventoy alternative?
 

@@ -152,12 +152,12 @@
     <string name="shortcut_eject_long">إخراج الصور المُركَّبة</string>
 
     <string name="your_downloads">تنزيلاتك</string>
-    <string name="your_downloads_hint">أوقف مؤقتًا متى شئت. تستأنف التنزيلات من حيث توقفت، حتى بعد إغلاق التطبيق.</string>
+    <string name="your_downloads_hint">تبدأ بعض الخوادم التنزيلات المتوقفة من البداية.</string>
     <string name="catalog_title">أنظمة مفتوحة المصدر</string>
     <string name="catalog_hint">%1$d صورة مجانية، دائمًا أحدث إصدار. تُحفظ في Download/BootStick. دون روت.</string>
     <string name="catalog_hint_sd">%1$d صورة مجانية، دائمًا أحدث إصدار. تُحفظ في بطاقة SD. دون روت.</string>
     <string name="search_hint">ابحث، مثلًا Mint أو خادم أو إنقاذ</string>
-    <string name="nothing_matches">لا نتائج. جرّب كلمة أخرى، أو الصق رابطًا أدناه.</string>
+    <string name="no_match">لا توجد صور مطابقة</string>
     <string name="from_link">التنزيل من رابط</string>
     <string name="must_be_https">يجب أن يبدأ بـ https://</string>
     <string name="download">تنزيل</string>
@@ -350,4 +350,5 @@
         <item quantity="many">جارٍ تنزيل %1$d ملفًا</item>
         <item quantity="other">جارٍ تنزيل %1$d ملف</item>
     </plurals>
+    <string name="search_images">البحث بالاسم أو المجلد</string>
 </resources>

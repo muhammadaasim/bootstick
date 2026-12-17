@@ -38,12 +38,12 @@ fun isImageName(name: String) = IMAGE.containsMatchIn(name) || isPacked(name)
 /** Same rules as `kind` in bootstick.sh. */
 fun kindOf(head: ByteArray): String {
     val mbr = head.size >= 512 && head[510] == 0x55.toByte() && head[511] == 0xAA.toByte()
-    val iso = head.size >= HEAD_SIZE && String(head, 32769, 5, Charsets.ISO_8859_1) == "CD001"
+    val iso = head.size >= HEAD_SIZE && String(head, 32769, 5, Charsets.ISO_8859_1) in setOf("CD001", "BEA01", "NSR02", "NSR03")
     return when {
         iso && mbr -> "hybrid"
         iso -> "iso"
         mbr -> "disk"
-        head.take(4096).all { it == 0.toByte() } -> "blank"
+        head.size >= 512 && head.take(4096).all { it == 0.toByte() } -> "blank"
         else -> "other"
     }
 }
@@ -52,7 +52,8 @@ fun kindOf(head: ByteArray): String {
 fun suggestedMode(kind: String) = when (kind) {
     "hybrid", "other" -> "ro"
     "iso" -> "cdrom"
-    else -> "disk"
+    "disk" -> "disk"
+    else -> "ro"
 }
 
 /**
@@ -60,6 +61,14 @@ fun suggestedMode(kind: String) = when (kind) {
  * "format" a writable ISO would destroy it. Only .img files can be mounted writable.
  */
 fun modesFor(name: String) = if (name.endsWith(".iso", ignoreCase = true)) listOf("ro", "cdrom") else listOf("ro", "cdrom", "disk")
+
+fun availableModes(name: String, info: Output?) = modesFor(name).filter {
+    when (it) {
+        "cdrom" -> info?.values?.get("supports_cdrom") != "0"
+        "ro" -> info?.values?.get("supports_ro") != "0"
+        else -> true
+    }
+}
 
 fun suggestedFor(name: String, kind: String) = suggestedMode(kind).takeIf { it in modesFor(name) } ?: "ro"
 
@@ -117,6 +126,7 @@ fun inspect(cr: ContentResolver, uri: Uri): PickedFile {
             n += r
         }
     }
+    if (n == 0) throw IOException("Empty file")
     val kind = kindOf(head.copyOf(n))
     // Needs random access; providers that only stream (rare) just get no warning.
     val bios = kind in setOf("hybrid", "iso") && runCatching {

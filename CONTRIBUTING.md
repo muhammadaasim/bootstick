@@ -80,6 +80,7 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ### Run the tests
 
 ```sh
+sh test-engine.sh             # simulated USB mode and eject failures, no phone needed
 sh test-kind.sh               # bootstick.sh: image kinds and path rules (runs on macOS or Linux)
 ./gradlew testDebugUnitTest   # Kotlin: the same rules, plus sizes, checksums, unpacking, FAT32 and the catalog
 ```
@@ -114,7 +115,7 @@ The Kotlin files are in `app/src/main/java/dev/aasim/bootstick/`. For the USB si
 
 Small, focused pull requests get reviewed fastest. Before you open one, check:
 
-- [ ] `sh test-kind.sh` and `./gradlew testDebugUnitTest` pass
+- [ ] `sh test-kind.sh`, `sh test-engine.sh` and `./gradlew testDebugUnitTest` pass
 - [ ] New text is in every `values-*/strings.xml`
 - [ ] Mounting changes were tried on a real phone (which one?)
 - [ ] The description says **why** the change is needed, not just what it does

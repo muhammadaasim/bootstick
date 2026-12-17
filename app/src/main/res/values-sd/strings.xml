@@ -152,12 +152,12 @@
     <string name="shortcut_eject_long">مائونٽ ٿيل اميجون ڪڍو</string>
 
     <string name="your_downloads">توهان جا ڊائونلوڊ</string>
-    <string name="your_downloads_hint">جڏهن چاهيو روڪيو. ايپ بند ڪرڻ کانپوءِ به ڊائونلوڊ اتان ئي شروع ٿين ٿا جتي رڪيا هئا.</string>
+    <string name="your_downloads_hint">ڪجهه سرور روڪيل ڊائونلوڊ شروع کان ٻيهر ڪندا آهن.</string>
     <string name="catalog_title">اوپن سورس سسٽم</string>
     <string name="catalog_hint">%1$d مفت اميجون، هميشه نئون ورزن. Download/BootStick ۾ محفوظ ٿين ٿيون. روٽ جي ضرورت ناهي.</string>
     <string name="catalog_hint_sd">%1$d مفت اميجون، هميشه نئون ورزن. SD ڪارڊ ۾ محفوظ ٿين ٿيون. روٽ جي ضرورت ناهي.</string>
     <string name="search_hint">ڳوليو، مثال طور Mint، سرور يا ريسڪيو</string>
-    <string name="nothing_matches">ڪجهه نه مليو. ٻيو لفظ آزمايو، يا هيٺ لنڪ پيسٽ ڪريو.</string>
+    <string name="no_match">ڪا به ملندڙ تصوير ناهي</string>
     <string name="from_link">لنڪ مان ڊائونلوڊ ڪريو</string>
     <string name="must_be_https">https:// سان شروع ٿيڻ گهرجي</string>
     <string name="download">ڊائونلوڊ ڪريو</string>
@@ -338,4 +338,5 @@
         <item quantity="one">%1$d فائل ڊائونلوڊ ٿي رهي آهي</item>
         <item quantity="other">%1$d فائلون ڊائونلوڊ ٿي رهيون آهن</item>
     </plurals>
+    <string name="search_images">نالي يا فولڊر سان ڳوليو</string>
 </resources>

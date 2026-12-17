@@ -152,12 +152,12 @@
     <string name="shortcut_eject_long">Éjecter les images montées</string>
 
     <string name="your_downloads">Vos téléchargements</string>
-    <string name="your_downloads_hint">Mettez en pause à tout moment. Les téléchargements reprennent là où ils se sont arrêtés, même après la fermeture de l\'application.</string>
+    <string name="your_downloads_hint">Certains serveurs reprennent les téléchargements depuis le début.</string>
     <string name="catalog_title">Systèmes open source</string>
     <string name="catalog_hint">%1$d images gratuites, toujours la dernière version. Enregistrées dans Download/BootStick. Sans root.</string>
     <string name="catalog_hint_sd">%1$d images gratuites, toujours la dernière version. Enregistrées sur la carte SD. Sans root.</string>
     <string name="search_hint">Rechercher, par exemple Mint, serveur ou secours</string>
-    <string name="nothing_matches">Aucun résultat. Essayez un autre mot ou collez un lien ci-dessous.</string>
+    <string name="no_match">Aucune image correspondante</string>
     <string name="from_link">Télécharger depuis un lien</string>
     <string name="must_be_https">Doit commencer par https://</string>
     <string name="download">Télécharger</string>
@@ -341,4 +341,5 @@
         <item quantity="many">Téléchargement de %1$d fichiers</item>
         <item quantity="other">Téléchargement de %1$d fichiers</item>
     </plurals>
+    <string name="search_images">Rechercher par nom ou dossier</string>
 </resources>

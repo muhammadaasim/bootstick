@@ -19,7 +19,7 @@ class InspectTest {
         assertEquals("iso", kindOf(image(cd)))
         assertEquals("hybrid", kindOf(image(mbr, cd)))
         assertEquals("other", kindOf(image(0 to "ANDROID!".toByteArray())))
-        assertEquals("blank", kindOf(ByteArray(0)))
+        assertEquals("other", kindOf(ByteArray(0)))
     }
 
     @Test
@@ -38,7 +38,7 @@ class InspectTest {
     fun isosAreNeverWritable() {
         assertEquals(listOf("ro", "cdrom"), modesFor("CorePlus.ISO"))
         assertEquals("ro", suggestedFor("odd.iso", "blank"))
-        assertEquals("disk", suggestedFor("save.img", "blank"))
+        assertEquals("ro", suggestedFor("save.img", "blank"))
         assertEquals("cdrom", suggestedFor("win11.iso", "iso"))
     }
 

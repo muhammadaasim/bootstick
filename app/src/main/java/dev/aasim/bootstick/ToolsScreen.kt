@@ -180,7 +180,7 @@ private fun CheckCard(s: AppState) {
         val source = src ?: return@ToolCard
         val f = source.file
         // Root can mount or unpack it in place when it's a real file; otherwise unpacking goes through a picked file.
-        val path = source.path?.takeIf { s.supported }
+        val path = source.path?.let(::storagePath)?.takeIf { s.supported && !it.startsWith("/data/local/tmp/") }
         HorizontalDivider()
         Text(f.name, style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -207,7 +207,7 @@ private fun CheckCard(s: AppState) {
             singleLine = true,
         )
         // Accepts a bare hash, a `sha256sum` line ("<hash>  file.iso") or a BSD one ("SHA256 (file.iso) = <hash>").
-        val want = hashesIn(expected).firstOrNull()
+        val want = namedChecksum(expected, f.name) ?: hashesIn(expected).distinct().singleOrNull()
         val algo = want?.let(::algoFor) ?: "SHA-256"
         when {
             working -> {

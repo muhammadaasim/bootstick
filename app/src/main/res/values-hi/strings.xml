@@ -152,12 +152,12 @@
     <string name="shortcut_eject_long">माउंट की गई इमेज निकालें</string>
 
     <string name="your_downloads">आपके डाउनलोड</string>
-    <string name="your_downloads_hint">कभी भी रोकें। ऐप बंद करने के बाद भी डाउनलोड वहीं से शुरू होते हैं जहां रुके थे।</string>
+    <string name="your_downloads_hint">कुछ सर्वर रुके हुए डाउनलोड शुरू से करते हैं।</string>
     <string name="catalog_title">ओपन-सोर्स सिस्टम</string>
     <string name="catalog_hint">%1$d मुफ़्त इमेज, हमेशा नया वर्ज़न। Download/BootStick में सेव होती हैं। रूट की ज़रूरत नहीं।</string>
     <string name="catalog_hint_sd">%1$d मुफ़्त इमेज, हमेशा नया वर्ज़न। SD कार्ड में सेव होती हैं। रूट की ज़रूरत नहीं।</string>
     <string name="search_hint">खोजें, जैसे Mint, सर्वर या रेस्क्यू</string>
-    <string name="nothing_matches">कुछ नहीं मिला। कोई दूसरा शब्द आज़माएं, या नीचे लिंक चिपकाएं।</string>
+    <string name="no_match">कोई इमेज नहीं मिली</string>
     <string name="from_link">लिंक से डाउनलोड करें</string>
     <string name="must_be_https">https:// से शुरू होना चाहिए</string>
     <string name="download">डाउनलोड करें</string>
@@ -338,4 +338,5 @@
         <item quantity="one">%1$d फ़ाइल डाउनलोड हो रही है</item>
         <item quantity="other">%1$d फ़ाइलें डाउनलोड हो रही हैं</item>
     </plurals>
+    <string name="search_images">नाम या फ़ोल्डर से खोजें</string>
 </resources>

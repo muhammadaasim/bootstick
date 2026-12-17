@@ -20,7 +20,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Shell self-check (bootstick.sh kind and path rules)
-        run: sh test-kind.sh
+        run: sh test-kind.sh && sh test-engine.sh
       - name: Unit tests and debug build
         run: ./gradlew testDebugUnitTest assembleDebug
 

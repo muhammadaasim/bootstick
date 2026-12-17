@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Warning
@@ -73,12 +75,15 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun DriveScreen(s: AppState, usb: Usb, pad: PaddingValues, goTo: (Int) -> Unit) {
     val ctx = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
     var showOther by rememberSaveable { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<Image?>(null) }
     var deleting by remember { mutableStateOf<Image?>(null) }
     var unpacking by remember { mutableStateOf<Image?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { s.open(it, goTo) } }
-    val free = remember(s.images) { StatFs((Downloader.sdDir()?.takeIf { Downloader.toSd } ?: Environment.getDataDirectory()).path).availableBytes }
+    val free = remember(s.images, Downloader.toSd) {
+        runCatching { StatFs((Downloader.sdDir()?.takeIf { Downloader.toSd } ?: Environment.getDataDirectory()).path).availableBytes }.getOrNull()
+    }
 
     fun tap(img: Image) {
         if (img.kind == "compressed") unpacking = img else s.offer = img
@@ -102,7 +107,8 @@ fun DriveScreen(s: AppState, usb: Usb, pad: PaddingValues, goTo: (Int) -> Unit) 
             item { Hero(s, usb, goTo) }
             if (s.supported) {
                 // Firmware dumps (boot.img and similar) are rarely what you want to boot, so they start hidden.
-                val (main, other) = s.images.partition { it.kind != "other" }
+                val matching = s.images.filter { it.path.contains(query.trim(), ignoreCase = true) }
+                val (main, other) = matching.partition { it.kind != "other" || query.isNotBlank() }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -110,14 +116,30 @@ fun DriveScreen(s: AppState, usb: Usb, pad: PaddingValues, goTo: (Int) -> Unit) 
                                 stringResource(R.string.your_images),
                                 listOfNotNull(
                                     stringResource(R.string.tap_to_mount).takeIf { main.isNotEmpty() },
-                                    stringResource(R.string.free_space, size(ctx, free)),
+                                    free?.let { stringResource(R.string.free_space, size(ctx, it)) },
                                 ).joinToString(" · "),
                             )
                         }
                         TextButton({ pick.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.mount_a_file)) }
                     }
                 }
-                if (main.isEmpty() && !s.refreshing) item { EmptyLibrary(goTo) }
+                if (s.images.size > 4 || query.isNotEmpty()) item {
+                    OutlinedTextField(
+                        query, { query = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text(stringResource(R.string.search_images)) },
+                        leadingIcon = { Icon(Icons.Filled.Search, null) },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) IconButton({ query = "" }) {
+                                Icon(Icons.Filled.Close, stringResource(R.string.clear))
+                            }
+                        },
+                    )
+                }
+                if (s.images.isEmpty() && !s.refreshing) item { EmptyLibrary(goTo) }
+                if (matching.isEmpty() && query.isNotBlank()) item {
+                    Text(stringResource(R.string.no_match), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton({ query = "" }) { Text(stringResource(R.string.clear)) }
+                }
                 items(main, key = { it.path }) { ImageCard(it, it.path in s.mounted, { tap(it) }) { a -> act(it, a) } }
                 if (other.isNotEmpty()) {
                     item {
@@ -231,8 +253,8 @@ private fun Hero(s: AppState, usb: Usb, goTo: (Int) -> Unit) {
                 }
                 Pill(stringResource(usb.label))
                 Text(stringResource(if (usb == Usb.Computer) R.string.computer_sees_it else R.string.plug_in))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(s::eject) { Text(stringResource(if (luns.size > 1) R.string.eject_all else R.string.eject)) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(s::eject, enabled = s.busy == null) { Text(stringResource(if (luns.size > 1) R.string.eject_all else R.string.eject)) }
                     TextButton({ goTo(2) }) { Text(stringResource(R.string.how_to_boot)) }
                 }
                 AutoMountSwitch(s)
@@ -244,7 +266,7 @@ private fun Hero(s: AppState, usb: Usb, goTo: (Int) -> Unit) {
             wanted.joinToString(", ") { it.path.substringAfterLast('/') }, overline = stringResource(R.string.ejected_by_computer),
             body = stringResource(R.string.goes_back_in),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(s::mountLast) { Text(stringResource(R.string.reinsert_now)) }
                 OutlinedButton(s::eject) { Text(stringResource(R.string.eject)) }
             }
@@ -254,7 +276,12 @@ private fun Hero(s: AppState, usb: Usb, goTo: (Int) -> Unit) {
         else -> HeroCard(
             c.surfaceContainerHigh, c.onSurface, painterResource(R.drawable.ic_usb), stringResource(R.string.ready),
             body = stringResource(R.string.ready_body),
-        ) { Pill(stringResource(usb.label)) }
+        ) {
+            Pill(stringResource(usb.label))
+            if (Engine.last(ctx).isNotEmpty()) {
+                OutlinedButton(s::mountLast, enabled = s.busy == null) { Text(stringResource(R.string.shortcut_mount_last)) }
+            }
+        }
     }
 }
 
@@ -316,7 +343,7 @@ private fun ImageCard(img: Image, mounted: Boolean, onClick: () -> Unit, onActio
         Row(Modifier.padding(start = 16.dp, top = 16.dp, bottom = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             IconBadge(kindIcon(img.kind), c.secondaryContainer, c.onSecondaryContainer, 44.dp)
             Column(Modifier.weight(1f)) {
-                Text(img.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(img.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(stringResource(kindLabel(img.kind)), stringResource(R.string.bios_only).takeIf { img.biosOnly }, size(ctx, img.size)).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant,
@@ -358,7 +385,7 @@ private fun EmptyLibrary(goTo: (Int) -> Unit) {
             IconBadge(painterResource(R.drawable.ic_bootstick), c.secondaryContainer, c.onSecondaryContainer, 64.dp)
             Text(stringResource(R.string.no_images), style = MaterialTheme.typography.titleMedium)
             Text(stringResource(R.string.no_images_body), textAlign = TextAlign.Center, color = c.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button({ goTo(1) }) { Text(stringResource(R.string.tab_get)) }
                 OutlinedButton({ goTo(2) }) { Text(stringResource(R.string.without_root_blank)) }
             }

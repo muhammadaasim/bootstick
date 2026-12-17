@@ -6,6 +6,7 @@ import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.os.Environment
 import android.os.StatFs
+import android.util.AtomicFile
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -59,6 +60,7 @@ class Task(
     val id: Long, val url: String, name: String, val dir: File, val page: String? = null,
     total: Long = -1, status: String = "paused", segs: List<Seg> = emptyList(), check: String? = null, algo: String? = null,
 ) {
+    var validator: String? = null
     var name by mutableStateOf(name)
     var total by mutableLongStateOf(total)
     var done by mutableLongStateOf(segs.sumOf { it.done.get() })
@@ -73,8 +75,18 @@ class Task(
     var job: Job? = null
     val conns = CopyOnWriteArrayList<HttpURLConnection>()
     val file get() = File(dir, name)
-    val part get() = File(dir, "$name.part")
+    val part get() = File(dir, "bootstick-$id.part")
 }
+
+internal fun matchesRange(header: String?, start: Long, end: Long, total: Long) =
+    header?.trim().equals("bytes $start-$end/$total", ignoreCase = true)
+
+internal fun canResume(saved: List<Seg>, plan: List<Seg>, length: Long) =
+    saved.size == plan.size && saved.zip(plan).all { (s, p) ->
+        val n = s.done.get()
+        s.start == p.start && s.end == p.end && n in 0..(p.end - p.start + 1) &&
+            (n == 0L || p.start + n <= length)
+    }
 
 private class Fatal(message: String) : Exception(message)
 
@@ -95,7 +107,7 @@ object Downloader {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val slots = Semaphore(SLOTS)
     private lateinit var app: Context
-    private val state get() = File(app.filesDir, "downloads.json")
+    private val state get() = AtomicFile(File(app.filesDir, "downloads.json"))
     private val settings get() = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     fun init(ctx: Context) {
@@ -135,7 +147,8 @@ object Downloader {
     fun add(url: String, name: String, page: String? = null) {
         // The same link again resumes the existing download instead of starting a second copy.
         tasks.firstOrNull { it.url == url && it.status != "done" }?.let { return start(it) }
-        val t = Task(System.currentTimeMillis(), url, name, target(), page)
+        val id = maxOf(System.currentTimeMillis(), (tasks.maxOfOrNull { it.id } ?: 0) + 1)
+        val t = Task(id, url, name, target(), page)
         tasks.add(0, t)
         start(t)
     }
@@ -146,7 +159,11 @@ object Downloader {
         t.note = null
         save()
         ContextCompat.startForegroundService(app, Intent(app, DownloadService::class.java))
-        t.job = scope.launch { run(t) }
+        val previous = t.job
+        t.job = scope.launch {
+            previous?.join()
+            run(t)
+        }
     }
 
     fun pause(t: Task) {
@@ -161,8 +178,10 @@ object Downloader {
 
     /** Stops the download and deletes what was downloaded so far. */
     fun cancel(t: Task) {
+        if (t.status == "done" || t.status == "finishing") return
         stop(t)
-        t.part.delete()
+        val job = t.job
+        if (job == null) t.part.delete() else job.invokeOnCompletion { t.part.delete() }
         tasks.remove(t)
         save()
     }
@@ -173,9 +192,8 @@ object Downloader {
         save()
     }
 
-    /** Deletes a finished file that failed its checksum and downloads it again from the start. */
+    /** Retry without deleting a same-name file the user may have saved separately. */
     fun again(t: Task) {
-        t.file.delete()
         t.segs = emptyList()
         t.done = 0
         t.check = null
@@ -220,7 +238,7 @@ object Downloader {
                     // Nor is Wi-Fi going away when only Wi-Fi is allowed: wait for it at the top of the loop.
                     if (wifiOnly && metered()) continue
                     if (t.done > before) attempt = 0
-                    if (e is Fatal || ++attempt > RETRIES) {
+                    if (t.status == "finishing" || e is Fatal || ++attempt > RETRIES) {
                         t.status = "failed"
                         t.speed = 0
                         t.note = message(e)
@@ -238,20 +256,20 @@ object Downloader {
     }
 
     private suspend fun session(t: Task) = coroutineScope {
-        val (url, total, ranges) = probe(t.url)
-        // Links like SourceForge's ".../latest/download" or NixOS's "latest-..." only reveal the real file name after
-        // the redirect, and the published checksums use that name.
-        url.path.substringAfterLast('/').takeIf { isImageName(it) && it != t.name }?.let {
-            t.part.renameTo(File(t.dir, "$it.part"))
-            t.name = it
-        }
-        // Resume only when the server still serves the same size and supports ranges; otherwise start over.
-        if (t.segs.isEmpty() || t.total != total || !ranges || !t.part.exists()) {
+        val (url, total, validator) = probe(t.url)
+        currentCoroutineContext().ensureActive()
+        val ranges = validator != null && total > 0
+        url.path.substringAfterLast('/').takeIf { isImageName(it) }?.let { t.name = it }
+        val plan = plan(total, ranges)
+        val resume = ranges && t.validator == validator && t.total == total && t.part.exists() &&
+            canResume(t.segs, plan, t.part.length())
+        if (!resume) {
+            t.validator = validator
             if (t.segs.isNotEmpty()) t.note = app.getString(R.string.dl_restarted)
             t.total = total
-            t.segs = plan(total, ranges)
+            t.segs = plan
             t.done = 0
-            t.part.delete()
+            if (t.part.exists() && !t.part.delete()) throw Fatal(app.getString(R.string.dl_cant_save, t.name))
             t.dir.mkdirs()
             if (total > 0) reserve(t.dir, t.part, total)
             save()
@@ -265,11 +283,13 @@ object Downloader {
             }
         }
         if (t.total < 0) t.total = t.part.length()
+        if (t.total <= 0 || t.part.length() != t.total || t.segs.sumOf { it.done.get() } != t.total)
+            throw IOException(app.getString(R.string.dl_closed_early))
         t.done = t.total
     }
 
     private fun plan(total: Long, ranges: Boolean): List<Seg> {
-        if (!ranges || total <= 0) return listOf(Seg(0, -1))
+        if (!ranges || total <= 0) return listOf(Seg(0, if (total > 0) total - 1 else -1))
         val n = (total / MIN_PART).coerceIn(1, PARTS.toLong())
         val size = total / n
         return (0 until n).map { i -> Seg(i * size, if (i == n - 1) total - 1 else (i + 1) * size - 1) }
@@ -297,17 +317,18 @@ object Downloader {
         t?.conns?.add(this)
     }
 
-    /** Final URL after redirects, total size (-1 if unknown), and whether byte ranges work. */
-    private fun probe(link: String): Triple<URL, Long, Boolean> {
+    /** Final URL after redirects, total size (-1 if unknown), and a strong validator for safe ranged requests. */
+    private fun probe(link: String): Triple<URL, Long, String?> {
         val c = open(null, URL(link))
         c.setRequestProperty("Range", "bytes=0-0")
         try {
             return when (val code = c.responseCode) {
                 206 -> {
                     val total = c.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull() ?: -1
-                    Triple(c.url, total, total > 0)
+                    val validator = c.getHeaderField("ETag")?.takeIf { it.startsWith('"') && it.endsWith('"') }
+                    Triple(c.url, total, validator)
                 }
-                200 -> Triple(c.url, c.contentLengthLong, false)
+                200 -> Triple(c.url, c.contentLengthLong, null)
                 in 400..499 -> throw Fatal(app.getString(R.string.dl_link_outdated, code))
                 else -> throw IOException(app.getString(R.string.dl_server_answered, code))
             }
@@ -320,9 +341,15 @@ object Downloader {
         val from = seg.start + seg.done.get()
         val c = open(t, url)
         try {
-            if (ranges) c.setRequestProperty("Range", "bytes=$from-${seg.end}")
+            if (ranges) {
+                c.setRequestProperty("Range", "bytes=$from-${seg.end}")
+                c.setRequestProperty("If-Range", t.validator!!)
+            }
             val code = c.responseCode
-            if (ranges && code != 206) throw IOException(app.getString(R.string.dl_no_resume, code))
+            if (ranges && (code != 206 ||
+                    !matchesRange(c.getHeaderField("Content-Range"), from, seg.end, t.total) ||
+                    c.getHeaderField("ETag")?.let { it != t.validator } == true)
+            ) throw IOException(app.getString(R.string.dl_no_resume, code))
             if (!ranges && code != 200) throw IOException(app.getString(R.string.dl_server_answered, code))
             c.inputStream.use { input ->
                 val buf = ByteArray(256 shl 10)
@@ -330,6 +357,7 @@ object Downloader {
                 while (isActive && (seg.end < 0 || pos <= seg.end)) {
                     val n = input.read(buf)
                     if (n < 0) break
+                    if (seg.end >= 0 && n > seg.end - pos + 1) throw IOException(app.getString(R.string.dl_closed_early))
                     val bb = ByteBuffer.wrap(buf, 0, n)
                     while (bb.hasRemaining()) pos += ch.write(bb, pos)
                     seg.done.addAndGet(n.toLong())
@@ -368,28 +396,29 @@ object Downloader {
         return target
     }
 
+    @Synchronized
+    private fun publish(part: File, destination: File): File {
+        val target = unique(destination)
+        if (!part.renameTo(target)) throw Fatal(app.getString(R.string.dl_cant_save, target.name))
+        return target
+    }
+
     private suspend fun finish(t: Task) {
-        val served = t.name
-        val target = unique(t.file)
-        if (!t.part.renameTo(target)) throw Fatal(app.getString(R.string.dl_cant_save, target.name))
-        t.name = target.name
+        currentCoroutineContext().ensureActive()
         t.status = "finishing"
         t.speed = 0
         save()
-        // The file is complete from here on: a failed check or unpack becomes a note on it, never a retry, which would
-        // start a new, empty .part.
-        val note = try {
-            verifyAndUnpack(t, target, served)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            message(e)
+        // Keep the download outside the image library until verification has completed.
+        val note = verifyAndUnpack(t, t.part, t.name)
+        if (t.check == "bad") {
+            t.part.delete()
+        } else {
+            MediaScannerConnection.scanFile(app, arrayOf(t.file.path), null, null)
         }
         t.status = "done"
         t.note = note
         save()
-        MediaScannerConnection.scanFile(app, arrayOf(t.file.path), null, null)
-        DownloadService.notifyDone(app, t.name, t.check)
+        runCatching { DownloadService.notifyDone(app, t.name, t.check) }
     }
 
     /** Compares [target] with its published checksum, then unpacks it if it's a packed image. Returns a note, if any. */
@@ -413,11 +442,15 @@ object Downloader {
         } else {
             t.check = "none"
         }
-        if (t.check == "bad" || !isPacked(t.name)) return null
+        if (t.check == "bad") return null
+        if (!isPacked(served)) {
+            t.name = publish(target, t.file).name
+            return null
+        }
 
-        val out = unique(File(t.dir, unpackedName(t.name)))
+        val out: File
         // Into .part, so a kill mid-unpack never leaves a truncated image that looks mountable.
-        val part = File(t.dir, out.name + ".part")
+        val part = File(t.dir, "bootstick-${t.id}.unpack.part")
         try {
             var shown = 0L
             FileInputStream(target).use { input ->
@@ -428,15 +461,17 @@ object Downloader {
                     }
                 }
             }
-            if (!part.renameTo(out)) throw IOException(app.getString(R.string.dl_cant_save, out.name))
+            out = publish(part, File(t.dir, unpackedName(served)))
         } catch (e: Exception) {
             part.delete()
             if (e is CancellationException) throw e
+            t.name = publish(target, t.file).name
             return app.getString(R.string.dl_unpack_failed, message(e))
         }
         target.delete()
         t.name = out.name
         t.total = out.length()
+        t.done = t.total
         return null
     }
 
@@ -452,33 +487,44 @@ object Downloader {
         tasks.toList().forEach { t ->
             arr.put(
                 JSONObject().put("id", t.id).put("url", t.url).put("name", t.name).put("total", t.total)
-                    .put("status", t.status).put("dir", t.dir.path).put("page", t.page).put("check", t.check).put("algo", t.algo)
+                    .put("validator", t.validator).put("status", t.status).put("dir", t.dir.path).put("page", t.page).put("check", t.check).put("algo", t.algo)
                     .put("segs", JSONArray(t.segs.map { JSONArray(listOf(it.start, it.end, it.done.get())) })),
             )
         }
-        state.writeText(arr.toString())
+        val file = state
+        val stream = try {
+            file.startWrite()
+        } catch (e: IOException) {
+            android.util.Log.w("BootStick", "Cannot save download progress", e)
+            return
+        }
+        try {
+            stream.write(arr.toString().toByteArray())
+            file.finishWrite(stream)
+        } catch (e: IOException) {
+            file.failWrite(stream)
+            android.util.Log.w("BootStick", "Cannot save download progress", e)
+        }
     }
 
     private fun load() {
         wifi = settings.getBoolean("wifiOnly", false)
         sd = settings.getBoolean("toSd", false)
-        val arr = JSONArray(state.readText())
+        val arr = JSONArray(state.readFully().decodeToString())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             fun opt(k: String) = o.optString(k).ifEmpty { null }
             val segs = o.getJSONArray("segs").let { s -> (0 until s.length()).map { j -> s.getJSONArray(j).let { Seg(it.getLong(0), it.getLong(1), it.getLong(2)) } } }
-            // Anything that was mid-download when the app last stopped is paused, ready to resume. A file that was being
-            // checked or unpacked is complete, just unchecked.
+            // Interrupted checks must go through verification again before publishing.
             val status = when (val s = o.getString("status")) {
-                "running", "queued" -> "paused"
-                "finishing" -> "done"
+                "running", "queued", "finishing" -> "paused"
                 else -> s
             }
             tasks.add(
                 Task(
                     o.getLong("id"), o.getString("url"), o.getString("name"), opt("dir")?.let(::File) ?: internal, opt("page"),
                     o.getLong("total"), status, segs, opt("check"), opt("algo"),
-                ),
+                ).also { it.validator = opt("validator") },
             )
         }
     }

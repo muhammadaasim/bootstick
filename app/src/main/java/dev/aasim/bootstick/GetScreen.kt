@@ -61,6 +61,7 @@ fun GetScreen(s: AppState, pad: PaddingValues, goTo: (Int) -> Unit) {
     val ctx = LocalContext.current
     val res = LocalResources.current
     val scope = rememberCoroutineScope()
+    var showLink by rememberSaveable { mutableStateOf(false) }
     var group by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val catalog = Catalog.distros
@@ -92,6 +93,23 @@ fun GetScreen(s: AppState, pad: PaddingValues, goTo: (Int) -> Unit) {
             }
         }
         item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ showLink = !showLink }) { Text(stringResource(R.string.from_link)) }
+                    if (showLink || s.link.isNotEmpty()) {
+                        OutlinedTextField(
+                            s.link, { s.link = it.trim() }, Modifier.fillMaxWidth(),
+                            placeholder = { Text("https://…/image.iso") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            // Cleartext traffic is blocked for apps targeting API 28+, so plain http:// would only fail later.
+                            supportingText = { Text(stringResource(R.string.must_be_https)) },
+                        )
+                        Button({ s.download(null, s.link); s.link = ""; showLink = false }, enabled = s.link.startsWith("https://")) { Text(stringResource(R.string.download)) }
+                    }
+                }
+            }
+        }
+        item {
             SectionTitle(
                 stringResource(R.string.catalog_title),
                 stringResource(if (Downloader.toSd) R.string.catalog_hint_sd else R.string.catalog_hint, catalog.size),
@@ -111,23 +129,8 @@ fun GetScreen(s: AppState, pad: PaddingValues, goTo: (Int) -> Unit) {
                 items(Catalog.groups) { g -> FilterChip(group == g, { group = g }, { Text(groupLabel(g)?.let { stringResource(it) } ?: g) }) }
             }
         }
-        if (shown.isEmpty()) item { Text(stringResource(R.string.nothing_matches), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (shown.isEmpty()) item { Text(stringResource(R.string.no_match), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         items(shown, key = { it.name }) { d -> DistroCard(d) { s.download(d) } }
-        item {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(stringResource(R.string.from_link), style = MaterialTheme.typography.titleSmall)
-                    OutlinedTextField(
-                        s.link, { s.link = it.trim() }, Modifier.fillMaxWidth(),
-                        placeholder = { Text("https://…/image.iso") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        // Cleartext traffic is blocked for apps targeting API 28+, so plain http:// would only fail later.
-                        supportingText = { Text(stringResource(R.string.must_be_https)) },
-                    )
-                    Button({ s.download(null, s.link); s.link = "" }, enabled = s.link.startsWith("https://")) { Text(stringResource(R.string.download)) }
-                }
-            }
-        }
         item { DownloadSettings() }
     }
 }
@@ -178,7 +181,7 @@ private fun TaskCard(t: Task, canMount: Boolean, onMount: () -> Unit, onCheck: (
     val pct = if (t.total > 0) (t.done * 100 / t.total).toInt() else 0
     // Cancelling deletes what's downloaded, which can be gigabytes, so it asks first.
     var confirmCancel by remember { mutableStateOf(false) }
-    if (confirmCancel) AlertDialog(
+    if (confirmCancel && t.status !in setOf("done", "finishing")) AlertDialog(
         onDismissRequest = { confirmCancel = false },
         title = { Text(stringResource(R.string.cancel_download_title)) },
         text = { Text(stringResource(R.string.cancel_download_body, t.name, size(ctx, t.done))) },
@@ -191,7 +194,7 @@ private fun TaskCard(t: Task, canMount: Boolean, onMount: () -> Unit, onCheck: (
                 Text(t.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 if (t.status == "done") {
                     IconButton({ Downloader.forget(t) }) { Icon(Icons.Filled.Close, stringResource(R.string.remove_from_list)) }
-                } else {
+                } else if (t.status != "finishing") {
                     IconButton({ confirmCancel = true }) { Icon(Icons.Filled.Close, stringResource(R.string.cancel_and_delete)) }
                 }
             }

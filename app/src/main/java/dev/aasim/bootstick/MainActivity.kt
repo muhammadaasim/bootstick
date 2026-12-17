@@ -107,7 +107,13 @@ class MainActivity : ComponentActivity() {
     // Re-check on every return: root may have just been granted, the computer may have ejected the disk.
     override fun onResume() {
         super.onResume()
+        MountService.appVisible = true
         resumes++
+    }
+
+    override fun onPause() {
+        MountService.appVisible = false
+        super.onPause()
     }
 }
 
@@ -145,6 +151,7 @@ class AppState(val activity: ComponentActivity, private val scope: CoroutineScop
     var link by mutableStateOf("")
 
     /** An image waiting in the mount sheet. */
+    var shortcut by mutableStateOf<String?>(null)
     var offer by mutableStateOf<Image?>(null)
     val snackbar = SnackbarHostState()
     val rootApp = installedRootApp(ctx)
@@ -197,19 +204,10 @@ class AppState(val activity: ComponentActivity, private val scope: CoroutineScop
     }
 
     private suspend fun reload(scan: Boolean = true) {
-        val i = io { Engine.run(ctx, "info") }
+        val i = io { Engine.refreshStatus(ctx) }
         info = i
         if (!supported) return
-        if (Engine.wanted(ctx).isNotEmpty()) {
-            // A saved mount the kernel no longer has means the phone restarted. Unless it should mount again by
-            // itself, forget it; otherwise make sure the service is up to watch it (and mount it, if it's gone).
-            if (i.luns.all { it.path.isEmpty() } && i.values["linked"] != "1" && !Engine.autoMount(ctx)) {
-                Engine.forget(ctx)
-                MountService.stop(ctx)
-            } else {
-                MountService.start(ctx)
-            }
-        }
+        if (Engine.wanted(ctx).isNotEmpty()) MountService.start(ctx)
         if (!scan) return
         val order = listOf("hybrid", "iso", "disk", "blank", "compressed", "other")
         images = io { Engine.scan(ctx) }.sortedWith(compareBy({ order.indexOf(it.kind) }, { it.name.lowercase() }))
@@ -256,8 +254,10 @@ class AppState(val activity: ComponentActivity, private val scope: CoroutineScop
 
     fun eject() = work(ctx.getString(R.string.busy_ejecting)) {
         val r = io { Engine.detach(ctx) }
-        MountService.stop(ctx)
-        if (r.ok) say(R.string.ejected) else error = r.error
+        if (r.ok) {
+            MountService.stop(ctx)
+            say(R.string.ejected)
+        } else error = r.error
         reload(scan = false)
     }
 
@@ -274,7 +274,7 @@ class AppState(val activity: ComponentActivity, private val scope: CoroutineScop
                     throw Exception(ctx.getString(R.string.err_find_latest, it.name, e.message), e)
                 }
             } ?: Resolved(url, url.substringBefore('?').substringAfterLast('/').ifEmpty { "download.iso" }, null)
-            if (Downloader.tasks.any { it.url == r.url && it.status == "done" && it.file.exists() }) {
+            if (Downloader.tasks.any { it.url == r.url && it.status == "done" && it.check != "bad" && it.file.exists() }) {
                 say(R.string.already_downloaded, r.name)
                 return@work
             }
@@ -295,8 +295,8 @@ class AppState(val activity: ComponentActivity, private val scope: CoroutineScop
         val f = io { inspect(cr, uri) }
         val path = io { realPath(cr, uri) }
         if (supported && f.kind != "compressed") {
-            if (path == null) throw Exception(ctx.getString(R.string.err_no_path, f.name))
-            offer = Image(path, f.size, f.kind, f.biosOnly)
+            if (path == null || path.startsWith("/data/local/tmp/")) throw Exception(ctx.getString(R.string.err_no_path, f.name))
+            offer = Image(storagePath(path), f.size, f.kind, f.biosOnly)
             goTo(0)
         } else {
             check = Source(f, path) { cr.openInputStream(uri) ?: throw java.io.IOException("Can't open ${f.name}") }
@@ -350,8 +350,7 @@ class AppState(val activity: ComponentActivity, private val scope: CoroutineScop
                     goTo(1)
                 }
             }
-            ACTION_MOUNT_LAST -> mountLast()
-            ACTION_EJECT -> eject()
+            ACTION_MOUNT_LAST, ACTION_EJECT -> shortcut = i.action
         }
     }
 }
@@ -428,8 +427,29 @@ fun App(activity: MainActivity, resumes: Int) {
         }
     }
 
+    s.shortcut?.let { action ->
+        val mounting = action == ACTION_MOUNT_LAST
+        val drives = if (mounting) Engine.last(activity) else Engine.wanted(activity)
+        val title = stringResource(if (mounting) R.string.shortcut_mount_last else R.string.eject)
+        AlertDialog(
+            onDismissRequest = { s.shortcut = null },
+            title = { Text(title) },
+            text = {
+                Text(if (drives.isEmpty()) stringResource(R.string.nothing_mounted_before)
+                    else drives.joinToString("\n") { it.path.substringAfterLast('/') })
+            },
+            confirmButton = {
+                TextButton({
+                    s.shortcut = null
+                    if (mounting) s.mountLast() else s.eject()
+                }, enabled = drives.isNotEmpty()) { Text(title) }
+            },
+            dismissButton = { TextButton({ s.shortcut = null }) { Text(stringResource(android.R.string.cancel)) } },
+        )
+    }
+
     s.offer?.let { img ->
-        MountSheet(img, Engine.wanted(activity), s.multi, Engine.lastMode(activity, img.path), onDismiss = { s.offer = null }) { mode, add ->
+        MountSheet(img, s.info, Engine.wanted(activity), s.multi, Engine.lastMode(activity, img.path), onDismiss = { s.offer = null }) { mode, add ->
             s.offer = null
             s.mount(img.path, mode, add)
             tab = 0

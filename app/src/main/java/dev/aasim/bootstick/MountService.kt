@@ -37,6 +37,27 @@ class MountService : Service() {
     private var replugged = false
     @Volatile private var ejected = false
 
+    // SCSI eject clears a LUN without necessarily generating a USB_STATE broadcast.
+    // Watch while a computer is configured. Observations must never trigger a remount.
+    private var lastObserved: List<Mount>? = null
+    private val observe = object : Runnable {
+        override fun run() {
+            worker.execute {
+                synchronized(Engine) {
+                    if (Engine.wanted(this@MountService).isEmpty()) return@execute
+                    val info = Engine.run(this@MountService, "info")
+                    if (info.ok && info.hasRoot && info.values["linked"] == "1" && info.luns != lastObserved) {
+                        lastObserved = info.luns
+                        ejected = info.luns.any { it.path.isEmpty() }
+                        events++
+                        getSystemService(NotificationManager::class.java).notify(1, notification())
+                    }
+                }
+            }
+            main.postDelayed(this, if (appVisible) 5_000L else 30_000L)
+        }
+    }
+
     private val usbState = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             val now = i.getBooleanExtra("connected", false)
@@ -44,6 +65,7 @@ class MountService : Service() {
             connected = now
             // Our own attach and every mode change fire a burst of these; act once it settles.
             main.removeCallbacksAndMessages(null)
+            if (i.getBooleanExtra("configured", false)) main.postDelayed(observe, 5_000)
             main.postDelayed({ val r = replugged; replugged = false; worker.execute { check(r) } }, 1500)
         }
     }
@@ -62,16 +84,23 @@ class MountService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, notification())
         when (intent?.action) {
-            EJECT -> worker.execute { Engine.detach(this); events++; stopSelf() }
+            EJECT -> worker.execute {
+                val result = Engine.detach(this)
+                events++
+                if (result.ok) stopSelf(startId)
+                else main.post { Toast.makeText(this, result.error, Toast.LENGTH_LONG).show() }
+            }
             INSERT -> worker.execute { check(replugged = true) }
         }
         return START_STICKY
     }
 
-    private fun check(replugged: Boolean) {
+    private fun check(replugged: Boolean): Unit = synchronized(Engine) {
         val want = Engine.wanted(this).ifEmpty { return stopSelf() }
         val info = Engine.run(this, "info")
+        if (!info.ok || !info.hasRoot || info.values["linked"] == null) return
         val luns = info.luns
+        lastObserved = luns
         val empty = luns.size < want.size || luns.any { it.path.isEmpty() }
         ejected = if (info.values["linked"] != "1" || (empty && replugged)) !Engine.attach(this, want).ok else empty
         events++
@@ -117,6 +146,7 @@ class MountService : Service() {
         const val INSERT = "insert"
 
         /** Bumped whenever the service changes what's mounted, so the open app can refresh. */
+        @Volatile var appVisible = false
         var events by mutableIntStateOf(0)
 
         fun start(ctx: Context, action: String? = null) =
@@ -163,7 +193,7 @@ class MountTile : TileService() {
         val last = Engine.last(this)
         if (!mounted && last.isEmpty()) return@unlockAndRun
         thread {
-            val r = if (mounted) Engine.detach(this).also { MountService.stop(this) } else Engine.attach(this, last)
+            val r = if (mounted) Engine.detach(this).also { if (it.ok) MountService.stop(this) } else Engine.attach(this, last)
             // Android may refuse a foreground service started from the tile; the drive is mounted either way,
             // just without the notification until the app is opened.
             if (!mounted && r.ok) runCatching { MountService.start(this) }

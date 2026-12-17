@@ -16,6 +16,11 @@ class Image(val path: String, val size: Long, val kind: String, val biosOnly: Bo
 /** An image shown to the computer, and how; each one is its own USB drive. */
 data class Mount(val path: String, val mode: String)
 
+/** Same identity for picker, download and kernel paths, including portable SD volumes. */
+private val emulated = Regex("^/(?:sdcard|storage/self/primary|(?:storage|mnt/(?:user/0|pass_through/0|runtime/[^/]+))/emulated/0)/")
+private val removable = Regex("^/(?:storage|mnt/(?:user|pass_through)/0)/(?=[^/]+-[^/]+/)")
+fun storagePath(path: String) = path.replaceFirst(emulated, "/data/media/0/").replaceFirst(removable, "/mnt/media_rw/")
+
 private val LUN = Regex("lun\\d+")
 
 /** Output of one engine call; most commands print `key=value` lines. */
@@ -27,6 +32,9 @@ class Output(val code: Int, val out: String) {
             if (i > 0) line.substring(0, i) to line.substring(i + 1) else null
         }.toMap()
     }
+    fun matchesDrives(expected: List<Mount>) = ok && hasRoot && values["bound"] == "1" &&
+        values["linked"] == "1" && luns == expected && expected.isNotEmpty()
+
     val hasRoot get() = values["root"] == "1"
     val error get() = values["error"] ?: out.trim().ifEmpty { "Failed with exit code $code" }
 
@@ -77,10 +85,11 @@ object Engine {
 
     /** Writes a new image file at [path] through root. [write] returns the bytes it wrote; anything less is deleted. */
     fun put(ctx: Context, path: String, write: (OutputStream) -> Long) {
-        val p = start(ctx, "put", path).redirectErrorStream(true).start()
+        val id = java.util.UUID.randomUUID().toString()
+        val p = start(ctx, "put", path, id).redirectErrorStream(true).start()
         val written = runCatching { p.outputStream.use(write) }
         val out = Output(p.waitFor(), p.inputStream.bufferedReader().readText())
-        val done = run(ctx, "commit", path, (written.getOrNull() ?: -1).toString())
+        val done = run(ctx, "commit", path, id, (written.getOrNull()?.takeIf { out.ok } ?: -1).toString())
         if (!out.ok) throw IOException(out.error)
         written.exceptionOrNull()?.let { throw it }
         if (!done.ok) throw IOException(done.error)
@@ -91,8 +100,15 @@ object Engine {
         if (f.size == 4) Image(f[3], f[0].toLongOrNull() ?: 0, f[1], f[2] == "1") else null
     }
 
-    fun attach(ctx: Context, mounts: List<Mount>): Output {
+    @Synchronized
+    fun attach(ctx: Context, requested: List<Mount>): Output {
+        val mounts = requested.map { it.copy(path = storagePath(it.path)) }
+        if (mounts.distinctBy { it.path }.size != mounts.size || mounts.any {
+                it.mode !in modesFor(it.path) || it.path.any { c -> c.isISOControl() }
+            }) return Output(1, "error=Invalid or duplicate drive")
+
         val r = run(ctx, "attach", *mounts.flatMap { listOf(it.path, it.mode) }.toTypedArray())
+        if (r.ok && !r.matchesDrives(mounts)) return Output(1, "error=USB drive verification failed")
         if (r.ok) {
             prefs(ctx).edit().putString("wanted", encode(mounts)).apply()
             settings(ctx).edit().apply {
@@ -103,9 +119,24 @@ object Engine {
         return r
     }
 
+    @Synchronized
+    fun refreshStatus(ctx: Context): Output {
+        val info = run(ctx, "info")
+        if (info.ok && info.hasRoot && info.values["linked"] == "0" && info.luns.isNotEmpty() &&
+            info.luns.all { it.path.isEmpty() } && wanted(ctx).isNotEmpty() && !autoMount(ctx)
+        ) forget(ctx)
+        return info
+    }
+
+    @Synchronized
     fun detach(ctx: Context): Output {
+        val r = run(ctx, "detach")
+        if (!r.ok) return r
+        if (!r.hasRoot || r.luns.isEmpty() || r.luns.any { it.path.isNotEmpty() } ||
+            (r.values["backend"] == "configfs" && r.values["linked"] != "0")
+        ) return Output(1, "error=Could not verify eject")
         forget(ctx)
-        return run(ctx, "detach")
+        return r
     }
 
     /** The images the user mounted, kept so they can be re-attached; empty when nothing is. */
@@ -124,7 +155,7 @@ object Engine {
     fun setAutoMount(ctx: Context, on: Boolean) = settings(ctx).edit().putBoolean("autoMount", on).apply()
 
     private fun encode(m: List<Mount>) = m.joinToString("\n") { it.mode + "\t" + it.path }
-    private fun decode(s: String?) = s.orEmpty().lines().filter { '\t' in it }.map { Mount(it.substringAfter('\t'), it.substringBefore('\t')) }
+    private fun decode(s: String?) = s.orEmpty().lines().filter { '\t' in it }.map { Mount(storagePath(it.substringAfter('\t')), it.substringBefore('\t')) }
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("mount", Context.MODE_PRIVATE)
     private fun settings(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)

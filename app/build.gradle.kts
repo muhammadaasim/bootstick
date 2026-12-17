@@ -10,8 +10,8 @@ android {
         applicationId = "dev.aasim.bootstick"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
     // Release signing comes from the environment (GitHub secrets in .github/workflows/release.yml).
     // Without it, assembleRelease still builds, just unsigned.

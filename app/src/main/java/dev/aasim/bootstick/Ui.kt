@@ -165,16 +165,17 @@ private fun Option(selected: Boolean, title: String, hint: String, pill: String?
  */
 @Composable
 fun MountSheet(
-    img: Image, mounted: List<Mount>, multi: Boolean, lastMode: String?, onDismiss: () -> Unit, onMount: (mode: String, add: Boolean) -> Unit,
+    img: Image, info: Output?, mounted: List<Mount>, multi: Boolean, lastMode: String?, onDismiss: () -> Unit, onMount: (mode: String, add: Boolean) -> Unit,
 ) {
     val ctx = LocalContext.current
-    val allowed = modesFor(img.name)
-    val suggested = suggestedFor(img.name, img.kind)
+    val allowed = availableModes(img.name, info)
+    val suggested = suggestedFor(img.name, img.kind).takeIf { it in allowed }
+        ?: allowed.firstOrNull { it != "disk" }.orEmpty()
     val current = mounted.firstOrNull { it.path == img.path }
     val remembered = lastMode?.takeIf { it in allowed }
-    var mode by remember { mutableStateOf(current?.mode ?: remembered ?: suggested) }
+    var mode by remember(img.path) { mutableStateOf(current?.mode?.takeIf { it in allowed } ?: remembered ?: suggested) }
     val others = mounted.filter { it.path != img.path }
-    var add by remember { mutableStateOf(false) }
+    var add by remember(img.path) { mutableStateOf(false) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).navigationBarsPadding(),
@@ -190,6 +191,7 @@ fun MountSheet(
                     )
                 }
             }
+            Text(where(ctx, img.path), style = MaterialTheme.typography.bodySmall)
             if (img.biosOnly) Text(stringResource(R.string.bios_only_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.sheet_how), style = MaterialTheme.typography.titleSmall)
             modeHints.filter { it.first in allowed }.forEach { (m, hint) ->
@@ -202,11 +204,13 @@ fun MountSheet(
                     },
                 ) { mode = m }
             }
-            if ("disk" !in allowed) Text(
+            if (allowed.isEmpty()) Text(
+                stringResource(R.string.cant_act_as_drive), color = MaterialTheme.colorScheme.error,
+            ) else if ("disk" !in allowed) Text(
                 stringResource(R.string.sheet_iso_readonly),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (current == null && others.isNotEmpty() && multi) {
+            if (current == null && others.isNotEmpty() && multi && others.size < 8) {
                 val names = others.joinToString(", ") { it.path.substringAfterLast('/') }
                 Text(stringResource(R.string.sheet_already, names), style = MaterialTheme.typography.titleSmall)
                 Option(!add, stringResource(R.string.sheet_replace), stringResource(R.string.sheet_replace_hint)) { add = false }
@@ -217,7 +221,7 @@ fun MountSheet(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(4.dp))
-            Button({ onMount(mode, add && current == null) }, Modifier.fillMaxWidth().height(52.dp)) {
+            Button({ onMount(mode, add && current == null) }, Modifier.fillMaxWidth().height(52.dp), enabled = mode in allowed) {
                 Text(
                     stringResource(
                         when {

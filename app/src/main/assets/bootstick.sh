@@ -1,7 +1,7 @@
 #!/system/bin/sh
 # BootStick engine: show disk images to a PC as USB drives or CD-ROMs via the configfs (or legacy android_usb) gadget.
 # usage: su -c 'sh bootstick.sh attach /sdcard/Download/x.iso [disk|ro|cdrom] [<file> <mode>]...'   detach: su -c 'sh bootstick.sh detach'
-# other commands: info | scan | kind <file> | bios <file> | diag | read <file> | put <file> | commit <file> <size> | rm <file> | mv <file> <name>
+# other commands: info | scan | kind <file> | bios <file> | diag | read <file> | put <file> <id> | commit <file> <id> <size> | rm <file> | mv <file> <name>
 
 # Run in init's mount namespace so /data/media and /mnt/media_rw resolve the same whichever su started us.
 if [ -e /proc/1/ns/mnt ] && [ "$(readlink /proc/1/ns/mnt)" != "$(readlink /proc/$$/ns/mnt)" ] &&
@@ -50,8 +50,8 @@ discover() {
     F=$G/functions/mass_storage.0
   fi
   L=$F/lun.0
-  UDC=$(getprop sys.usb.controller)
-  [ -n "$UDC" ] || UDC=$(cat "$G/UDC" 2>/dev/null)
+  UDC=$(cat "$G/UDC" 2>/dev/null)
+  [ -n "$UDC" ] || UDC=$(getprop sys.usb.controller)
   if [ -z "$UDC" ]; then
     for u in /sys/class/udc/*; do case ${u##*/} in dummy*|'*') ;; *) UDC=${u##*/}; break ;; esac; done
   fi
@@ -64,11 +64,20 @@ luns() {
   for l in "$F"/lun.*; do [ -d "$l" ] && echo "$l"; done
 }
 lunmode() { [ "$(cat "$1/cdrom" 2>/dev/null)" = 1 ] && echo cdrom || { [ "$(cat "$1/ro" 2>/dev/null)" = 1 ] && echo ro || echo disk; }; }
-clear_luns() { for l in $(luns); do echo > "$l/file"; [ "${l##*.}" = 0 ] || [ "$BACKEND" = legacy ] || rmdir "$l"; done; }
+clear_luns() {
+  for l in $(luns); do
+    echo > "$l/file" || return 1
+    remaining=$(cat "$l/file") || return 1
+    [ -z "$remaining" ] || return 1
+    [ "$l" = "$L" ] || rmdir "$l" || return 1
+  done
+}
 
 # Every link in the config that points at a mass_storage function (ours, or the old bootstick.sh "f9").
 ms_links() { for l in "$C"/*; do [ -L "$l" ] && case $(readlink "$l") in *mass_storage*) echo "$l" ;; esac; done; }
-unbind() { echo none > "$G/UDC" 2>/dev/null; }
+unbind() {
+  [ -z "$(cat "$G/UDC")" ] || echo none > "$G/UDC" 2>/dev/null || echo > "$G/UDC"
+}
 # The USB HAL re-binds the UDC ~300 ms after we unbind it (its FunctionFS monitor sees adb come back),
 # so only touch links in a tight unbind+link loop, and leave the bind to it when it's faster than us.
 bind() {
@@ -96,7 +105,9 @@ link() {
 }
 unlink_all() {
   if [ "$BACKEND" = legacy ]; then echo 0 > "$A/enable"; return; fi
-  unbind; for l in $(ms_links); do rm -f "$l"; done
+  unbind || return 1
+  for l in $(ms_links); do rm -f "$l" || return 1; done
+  [ -z "$(ms_links)" ]
 }
 
 info() {
@@ -112,6 +123,8 @@ info() {
       [ -n "$(ms_links)" ] && echo linked=1 || echo linked=0
       [ -n "$(cat "$G/UDC")" ] && echo bound=1 || echo bound=0
     fi
+    [ -e "$L/cdrom" ] && echo supports_cdrom=1 || echo supports_cdrom=0
+    [ -e "$L/ro" ] && echo supports_ro=1 || echo supports_ro=0
     echo "file=$(cat "$L/file")"; echo "ro=$(cat "$L/ro" 2>/dev/null)"; echo "cdrom=$(cat "$L/cdrom" 2>/dev/null)"
     # One line per drive: lun<n>=<mode>:<file>. The file is empty once the computer ejects it.
     i=0; for l in $(luns); do echo "lun$i=$(lunmode "$l"):$(cat "$l/file")"; i=$((i + 1)); done
@@ -122,21 +135,40 @@ info() {
 
 # lun file mode: ro and cdrom can only change while no file is open, so they go first.
 setlun() {
-  [ -e "$1/cdrom" ] && { [ "$3" = cdrom ] && echo 1 > "$1/cdrom" || echo 0 > "$1/cdrom"; }
-  [ -e "$1/ro" ] && { [ "$3" = disk ] && echo 0 > "$1/ro" || echo 1 > "$1/ro"; }
+  cd=0; ro=1
+  [ "$3" = cdrom ] && cd=1
+  [ "$3" = disk ] && ro=0
+  if [ -e "$1/cdrom" ]; then
+    echo "$cd" > "$1/cdrom" || return 1
+    [ "$(cat "$1/cdrom")" = "$cd" ] || return 1
+  elif [ "$cd" = 1 ]; then return 1; fi
+  if [ -e "$1/ro" ]; then
+    echo "$ro" > "$1/ro" || return 1
+    [ "$(cat "$1/ro")" = "$ro" ] || return 1
+  elif [ "$ro" = 1 ] && [ "$cd" = 0 ]; then return 1; fi
   # Removable lets the computer eject it; MountService puts it back the next time the cable goes into a computer.
   [ -e "$1/removable" ] && echo 1 > "$1/removable"
   # Shown as the drive name in Disk Utility and BIOS boot menus: vendor(8) product(16) rev(4).
   # Built first and written with one echo: toybox printf issues a write() per field and configfs keeps only the last.
   name=$(printf '%-8.8s%-16.16s%-4.4s' BootStik "${2##*/}" 1.0)
   [ -e "$1/inquiry_string" ] && echo "$name" > "$1/inquiry_string" 2>/dev/null
-  echo "$2" > "$1/file"
+  echo "$2" > "$1/file" || return 1
+  [ "$(cat "$1/file")" = "$2" ] && [ "$(lunmode "$1")" = "$3" ]
+}
+
+validate_images() {
+  while [ $# -gt 0 ]; do
+    case "$1" in *.[iI][sS][oO]) [ "${2:-disk}" != disk ] || die "ISO images must be read-only" ;; esac
+    case "$1" in *.part|*.partial|*.failed) die "incomplete image" ;; esac
+    shift; [ $# -gt 0 ] && shift
+  done
 }
 
 # attach <file> [mode] [<file> <mode>]...: every pair becomes its own drive, in order.
 attach() {
   [ $# -gt 0 ] || die "nothing to attach"
   [ $# -le 16 ] || die "at most 8 images at once"
+  validate_images "$@"
   odd=1
   for a; do
     if [ $odd = 1 ]; then [ -f "$(fixpath "$a")" ] || die "no such file: $(fixpath "$a")"
@@ -149,8 +181,8 @@ attach() {
     [ $# -le 2 ] || die "this phone's USB system can show only one image at a time"
     [ "$2" = cdrom ] && [ ! -e "$L/cdrom" ] && die "this phone's kernel can't show a CD-ROM; mount it as a read-only USB disk"
   fi
-  unlink_all
-  clear_luns
+  unlink_all || { bind; die "could not disconnect USB storage"; }
+  clear_luns || { bind; die "could not eject all drives"; }
   n=0
   while [ $# -gt 0 ]; do
     img=$(fixpath "$1"); mode=${2:-disk}; shift; [ $# -gt 0 ] && shift
@@ -166,14 +198,15 @@ attach() {
 
 detach() {
   discover || die "$REASON"
-  unlink_all
-  clear_luns
+  unlink_all || { bind; die "could not disconnect USB storage"; }
+  clear_luns || { bind; die "could not eject all drives"; }
   [ -e "$L/ro" ] && echo 0 > "$L/ro"; [ -e "$L/cdrom" ] && echo 0 > "$L/cdrom"
   if [ "$BACKEND" = legacy ]; then
     # Let init rebuild the USB mode the user had (MTP, adb...).
     setprop sys.usb.config none; setprop sys.usb.config "$(getprop persist.sys.usb.config)"
   else
-    bind
+    bind || die "could not restore USB controller"
+    [ -z "$(ms_links)" ] || die "USB storage is still linked"
   fi
   info
 }
@@ -183,13 +216,17 @@ detach() {
 # compressed = an .iso or .img packed as .xz, .gz or .zip, which has to be unpacked before it can be mounted.
 kind() {
   case $(echo "$1" | tr A-Z a-z) in *.iso.xz|*.img.xz|*.iso.gz|*.img.gz|*.iso.zip|*.img.zip) echo compressed; return ;; esac
+  [ -r "$1" ] && [ -s "$1" ] || { echo other; return; }
   mbr= iso=
   [ "$(od -An -tx1 -j510 -N2 "$1" 2>/dev/null | tr -d ' \n')" = 55aa ] && mbr=1
-  [ "$(dd if="$1" bs=1 skip=32769 count=5 2>/dev/null)" = CD001 ] && iso=1
+  case $(dd if="$1" bs=1 skip=32769 count=5 2>/dev/null) in
+    CD001|BEA01|NSR02|NSR03) iso=1 ;;
+  esac
   if [ -n "$iso" ]; then [ -n "$mbr" ] && echo hybrid || echo iso
   elif [ -n "$mbr" ]; then echo disk
   # od prints "*" for repeated lines, so strip it along with the zeros.
-  elif [ -z "$(od -An -tx1 -N4096 "$1" 2>/dev/null | tr -d ' 0\n*')" ]; then echo blank
+  elif bytes=$(od -An -tx1 -N4096 "$1" 2>/dev/null) && [ -n "$bytes" ] &&
+       [ -z "$(printf '%s' "$bytes" | tr -d ' 0\n*')" ]; then echo blank
   else echo other
   fi
 }
@@ -210,7 +247,7 @@ scan() {
     \( -path '*/Android/data' -o -path '*/Android/obb' \) -prune -o -type f \( -iname '*.iso' -o -iname '*.img' \
     -o -iname '*.bin' -o -iname '*.raw' -o -iname '*.ima' -o -iname '*.dsk' -o -iname '*.vhd' \
     -o -iname '*.iso.xz' -o -iname '*.img.xz' -o -iname '*.iso.gz' -o -iname '*.img.gz' -o -iname '*.iso.zip' -o -iname '*.img.zip' \) \
-    -size +1M -print 2>/dev/null |
+    \( ! -iname '*.bin' -o -size +1M \) -size +511c -print 2>/dev/null |
   while IFS= read -r f; do printf '%s\t%s\t%s\t%s\n' "$(stat -c %s "$f")" "$(kind "$f")" "$(bios "$f")" "$f"; done
 }
 
@@ -265,12 +302,19 @@ case $cmd in
   bios) bios "$1" ;;
   diag) diag ;;
   read) f=$(target "$1") || { echo "$f"; exit 1; }; cat "$f" ;;
-  # put writes stdin to <file>.part; commit then keeps it if it has <size> bytes, and deletes it otherwise.
-  put) f=$(target "$1") || { echo "$f"; exit 1; }; [ -e "$f" ] && die "${f##*/} already exists"; cat > "$f.part" ;;
-  commit)
+  # A unique suffix keeps unpack and download writers independent.
+  put|commit)
     f=$(target "$1") || { echo "$f"; exit 1; }
-    [ "$(stat -c %s "$f.part" 2>/dev/null)" = "$2" ] || { rm -f "$f.part"; die "the file was not written completely"; }
-    mv "$f.part" "$f" && own "$f" && echo "file=$f" ;;
+    case "$2" in ''|*[!a-z0-9-]*) die "invalid transfer id" ;; esac
+    part="$f.$2.part"
+    if [ "$cmd" = put ]; then
+      [ -e "$f" ] && die "image already exists"
+      (set -C; cat > "$part")
+    else
+      [ "$(stat -c %s "$part" 2>/dev/null)" = "$3" ] || { rm -f "$part"; die "the file was not written completely"; }
+      mv -n "$part" "$f" && [ ! -e "$part" ] || { rm -f "$part"; die "could not save image"; }
+      own "$f" && echo "file=$f"
+    fi ;;
   rm)
     f=$(target "$1") || { echo "$f"; exit 1; }
     inuse "$f" && die "it's mounted; eject it first"
