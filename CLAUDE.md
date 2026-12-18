@@ -1,5 +1,7 @@
 # BootStick — code map
 
+Start with the [agent feature map](AGENTS.md) for feature implementation guides and verification commands.
+
 Rooted Android app: exposes `.iso`/`.img` files to a PC as USB disk / CD-ROM via configfs USB gadget.
 Kotlin + Jetpack Compose (Material3), single module `app`, package `dev.aasim.bootstick`, minSdk 26.
 Only extra dep: `org.tukaani:xz`. No DI, no ViewModel, no nav lib — keep it that way.
